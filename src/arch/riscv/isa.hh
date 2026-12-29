@@ -167,6 +167,12 @@ class ISA : public BaseISA
     /** Fixed scalar exponent datatype required by Ztt-v0.6. */
     const uint32_t _ameMaxIntDtype;
 
+    // Architectural availability is independent of the fixed register banks.
+    const uint32_t _ameNlen;
+    const uint64_t _ameUds;
+    const uint32_t _ameNumMRegs;
+    const uint32_t _ameNumAccRegs;
+
   public:
     using Params = RiscvISAParams;
 
@@ -210,6 +216,12 @@ class ISA : public BaseISA
 
     void serialize(CheckpointOut &cp) const override;
     void unserialize(CheckpointIn &cp) override;
+    void loadState(CheckpointIn &cp) override;
+    bool
+    requiresFullMatrixCheckpoint() const override
+    {
+        return true;
+    }
 
     ISA(const Params &p);
 
@@ -252,6 +264,10 @@ class ISA : public BaseISA
     bool resumeOnPending() { return _wfiResumeOnPending; }
 
     uint32_t ameMaxIntDtype() const { return _ameMaxIntDtype; }
+    uint32_t ameNlen() const { return _ameNlen; }
+    uint64_t ameUds() const { return _ameUds; }
+    uint32_t ameNumMRegs() const { return _ameNumMRegs; }
+    uint32_t ameNumAccRegs() const { return _ameNumAccRegs; }
 
     virtual Addr getFaultHandlerAddr(
         RegIndex idx, uint64_t cause, bool intr) const;

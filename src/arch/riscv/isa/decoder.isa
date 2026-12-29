@@ -2150,7 +2150,7 @@ decode QUADRANT default Unknown::unknown() {
                     zttSetUnsupported(xc);
                     return NoFault;
                 }
-                if (!zttMSpan(ZTT_MS2, 1, 1, srcGroup, srcSpan))
+                if (!zttMSpan(xc, ZTT_MS2, 1, 1, srcGroup, srcSpan))
                     return std::make_shared<IllegalInstFault>(
                         "invalid AME pack source span", machInst);
                 ZttMRegArray srcRegs{};
@@ -2187,7 +2187,7 @@ decode QUADRANT default Unknown::unknown() {
                     zttSetUnsupported(xc);
                     return NoFault;
                 }
-                if (!zttMSpan(ZTT_MD, 1, 1, destGroup, destSpan))
+                if (!zttMSpan(xc, ZTT_MD, 1, 1, destGroup, destSpan))
                     return std::make_shared<IllegalInstFault>(
                         "invalid AME unpack destination span", machInst);
                 const uint32_t slot = zttSlot & (factor - 1);
@@ -2220,27 +2220,33 @@ decode QUADRANT default Unknown::unknown() {
             0x47: ZttArithBinaryOp::ztt_msublog2_ew(SubLog2);
             0x48: ZttArithScalarOp::ztt_msublog2_ew_x(SubLog2);
             0x4a: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulacc_2d(1, 0, 0, 0);
             }
             0x4b: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulaccneg_2d(1, 1, 0, 0);
             }
             0x4d: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulatacc_2d(1, 0, 1, 0);
             }
             0x4e: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulataccneg_2d(1, 1, 1, 0);
             }
             0x4f: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulbtacc_2d(1, 0, 0, 1);
             }
             0x50: decode RD {
-              0x0, 0x1, 0x2, 0x3:
+              0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                 ZttArith2DOp::ztt_mmulbtaccneg_2d(1, 1, 0, 1);
             }
             0x54: ZttStridedLoadOp::ztt_mls_st(0);
@@ -2269,13 +2275,15 @@ decode QUADRANT default Unknown::unknown() {
             // R2 banks.
             0x51: decode ZTT_XFUNCT5 {
               0x00: decode RS1 {
-                0x0, 0x1, 0x2, 0x3:
+                0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                   ZttAgettypOp::ztt_agettyp({{
                       zttResult = zttSrcType;
                   }});
               }
               0x01: decode RD {
-                0x0, 0x1, 0x2, 0x3:
+                0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                   ZttAsettypOp::ztt_asettyp({{
                       ZttTypeInfo type;
                       if (!zttDecodeType(
@@ -2299,7 +2307,8 @@ decode QUADRANT default Unknown::unknown() {
                   if (!zttGroupSize(xc, type, groupSize))
                       return NoFault;
                   if (ZTT_MD % groupSize ||
-                      ZTT_MD + groupSize > RiscvISA::NumZttMatRegs)
+                      ZTT_MD + groupSize > static_cast<RiscvISA::ISA *>(
+                          xc->tcBase()->getIsaPtr())->ameNumMRegs())
                       return std::make_shared<IllegalInstFault>(
                           "invalid AME M-register group", machInst);
                   zttDestType = zttType & 0xffffffffULL;
@@ -2342,9 +2351,9 @@ decode QUADRANT default Unknown::unknown() {
                       return NoFault;
                   const uint32_t squareCount = std::max(destPack, srcPack);
                   uint32_t destSpan, srcSpan;
-                  if (!zttMSpan(ZTT_MD, squareCount, destPack, destGroup,
+                  if (!zttMSpan(xc, ZTT_MD, squareCount, destPack, destGroup,
                                 destSpan) ||
-                      !zttMSpan(ZTT_MS1, squareCount, srcPack, srcGroup,
+                      !zttMSpan(xc, ZTT_MS1, squareCount, srcPack, srcGroup,
                                 srcSpan))
                       return std::make_shared<IllegalInstFault>(
                           "invalid AME conversion register span", machInst);
@@ -2397,7 +2406,8 @@ decode QUADRANT default Unknown::unknown() {
               0x1a: ZttStoreOp::ztt_mss_cm(1);
               0x1b: ZttStoreOp::ztt_mss_rm(0);
               0x1c: decode RS1 {
-                0x0, 0x1, 0x2, 0x3:
+                0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                   ZttAccToMatOp::ztt_mmov_m_a({{
                       if (zttDestType != zttSrcType) {
                           zttSetUnsupported(xc);
@@ -2411,16 +2421,18 @@ decode QUADRANT default Unknown::unknown() {
                           !zttPackFactor(xc, type, packFactor) ||
                           !zttGroupSize(xc, type, groupSize))
                           return NoFault;
-                      if (packFactor > RiscvISA::NumZttAccRegs) {
+                      if (packFactor > static_cast<RiscvISA::ISA *>(
+                              xc->tcBase()->getIsaPtr())->ameNumAccRegs()) {
                           zttSetUnsupported(xc);
                           return NoFault;
                       }
                       if (ZTT_AMOV_AS + packFactor >
-                              RiscvISA::NumZttAccRegs)
+                              static_cast<RiscvISA::ISA *>(
+                                  xc->tcBase()->getIsaPtr())->ameNumAccRegs())
                           return std::make_shared<IllegalInstFault>(
                               "invalid AME accumulator span", machInst);
                       uint32_t destSpan;
-                      if (!zttMSpan(ZTT_MD, packFactor, packFactor,
+                      if (!zttMSpan(xc, ZTT_MD, packFactor, packFactor,
                                     groupSize, destSpan))
                           return std::make_shared<IllegalInstFault>(
                               "invalid AME M-register group", machInst);
@@ -2464,7 +2476,8 @@ decode QUADRANT default Unknown::unknown() {
                   }});
               }
               0x1d: decode RD {
-                0x0, 0x1, 0x2, 0x3:
+                0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                   ZttMatToAccOp::ztt_mmov_a_m({{
                       if (zttDestType != zttSrcType) {
                           zttSetUnsupported(xc);
@@ -2478,16 +2491,18 @@ decode QUADRANT default Unknown::unknown() {
                           !zttPackFactor(xc, type, packFactor) ||
                           !zttGroupSize(xc, type, groupSize))
                           return NoFault;
-                      if (packFactor > RiscvISA::NumZttAccRegs) {
+                      if (packFactor > static_cast<RiscvISA::ISA *>(
+                              xc->tcBase()->getIsaPtr())->ameNumAccRegs()) {
                           zttSetUnsupported(xc);
                           return NoFault;
                       }
                       if (ZTT_AD + packFactor >
-                              RiscvISA::NumZttAccRegs)
+                              static_cast<RiscvISA::ISA *>(
+                                  xc->tcBase()->getIsaPtr())->ameNumAccRegs())
                           return std::make_shared<IllegalInstFault>(
                               "invalid AME accumulator span", machInst);
                       uint32_t srcSpan;
-                      if (!zttMSpan(ZTT_MS, packFactor, packFactor,
+                      if (!zttMSpan(xc, ZTT_MS, packFactor, packFactor,
                                     groupSize, srcSpan))
                           return std::make_shared<IllegalInstFault>(
                               "invalid AME M-register group", machInst);
@@ -2542,9 +2557,9 @@ decode QUADRANT default Unknown::unknown() {
                       !zttGroupSize(xc, type, groupSize))
                       return NoFault;
                   uint32_t destSpan, srcSpan;
-                  if (!zttMSpan(ZTT_MD, packFactor, packFactor, groupSize,
+                  if (!zttMSpan(xc, ZTT_MD, packFactor, packFactor, groupSize,
                                 destSpan) ||
-                      !zttMSpan(ZTT_MS, packFactor, packFactor, groupSize,
+                      !zttMSpan(xc, ZTT_MS, packFactor, packFactor, groupSize,
                                 srcSpan))
                       return std::make_shared<IllegalInstFault>(
                           "invalid AME M-register move span", machInst);
@@ -2595,7 +2610,8 @@ decode QUADRANT default Unknown::unknown() {
             // R1 bank.
             0x53: decode ZTT_XFUNCT10 {
               0x000: decode RD {
-                0x0, 0x1, 0x2, 0x3:
+                0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7,
+              0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf:
                   ZttArithZeroOp::ztt_mzero_2d_acc({{
                       ZttTypeInfo type;
                       uint32_t len;
@@ -2615,7 +2631,7 @@ decode QUADRANT default Unknown::unknown() {
                       !zttPackFactor(xc, type, packFactor) ||
                       !zttGroupSize(xc, type, groupSize))
                       return NoFault;
-                  if (!zttMSpan(ZTT_MD, packFactor, packFactor, groupSize,
+                  if (!zttMSpan(xc, ZTT_MD, packFactor, packFactor, groupSize,
                                 span))
                       return std::make_shared<IllegalInstFault>(
                           "invalid AME M-register zero span", machInst);

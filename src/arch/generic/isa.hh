@@ -93,6 +93,14 @@ class BaseISA : public SimObject
     const RegClasses &regClasses() const { return _regClasses; }
     const std::string &getIsaName() const { return isaName; }
 
+    // ISAs with a versioned matrix register layout can require a complete
+    // checkpoint image instead of the legacy zero-fill/expansion behavior.
+    virtual bool
+    requiresFullMatrixCheckpoint() const
+    {
+        return false;
+    }
+
     // Locked memory handling functions.
     virtual void handleLockedRead(const RequestPtr &req) {}
     virtual void

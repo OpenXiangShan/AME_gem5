@@ -237,7 +237,8 @@ unserialize(ThreadContext &tc, CheckpointIn &cp)
         const std::string param_name =
             std::string("regs.") + reg_class->name();
 
-        if (reg_class->type() != MatRegClass) {
+        if (reg_class->type() != MatRegClass ||
+            tc.getIsaPtr()->requiresFullMatrixCheckpoint()) {
             arrayParamIn(cp, param_name, regs.get(), array_bytes);
         } else {
             std::fill_n(regs.get(), array_bytes, 0);

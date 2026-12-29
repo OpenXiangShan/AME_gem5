@@ -189,8 +189,9 @@ EndBitUnion(ExtMachInst)
 constexpr unsigned MaxVecLenInBits = 65536;
 constexpr unsigned MaxVecLenInBytes  = MaxVecLenInBits >> 3;
 
-// Ztt needs 2048 bits for a 4x4 Int128 square.  The 128-bit row granularity
-// remains unchanged; narrower datatypes simply leave the upper rows unused.
+// Fixed storage capacity supports a 4x4 Int128 accumulator square. AME
+// architecture parameters select the effective dimensions and M bit count;
+// the 128-bit storage rows do not constrain architectural row boundaries.
 constexpr unsigned MaxMatLenInBits = 2048;
 constexpr unsigned MaxMatLenInBytes = MaxMatLenInBits >> 3;
 constexpr unsigned MaxMatRowLenInBits = 128;
