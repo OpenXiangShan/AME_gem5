@@ -1240,6 +1240,28 @@ zttFloatMaxFiniteBits(const ZttTypeInfo &type, bool negative)
 }
 
 inline unsigned __int128
+zttFloatSmallestPositiveBits(const ZttTypeInfo &type)
+{
+    if (type.hasDenormals)
+        return 1;
+    return static_cast<unsigned __int128>(1) <<
+        (type.bits - type.expWidth - 1);
+}
+
+inline unsigned __int128
+zttFloatUnderflowBits(const ZttTypeInfo &type, bool negative)
+{
+    const unsigned __int128 sign = negative ?
+        static_cast<unsigned __int128>(1) << (type.bits - 1) : 0;
+    const bool roundAwayFromZero =
+        type.rounding == ZttRoundingMode::Rno ||
+        (!negative && type.rounding == ZttRoundingMode::Rup) ||
+        (negative && type.rounding == ZttRoundingMode::Rdn);
+    return roundAwayFromZero ? sign | zttFloatSmallestPositiveBits(type) :
+                               sign;
+}
+
+inline unsigned __int128
 zttFloatOverflowBits(const ZttTypeInfo &type, bool negative)
 {
     const bool toInfinity = type.hasInfinity &&
@@ -1332,13 +1354,17 @@ zttRoundFloat(long double input, const ZttTypeInfo &type,
     if (fraction == fractionLimit) {
         fraction = 0;
         ++exponent;
-        if (exponent + bias > maxFiniteExponent) {
-            if (fpEnv)
-                zttAccrueFpFlags(*fpEnv, ZttFpFlagOF | ZttFpFlagNX);
-            return zttFloatOverflowBits(type, negative);
-        }
     }
-    return sign | (uint64_t(exponent + bias) << fractionBits) | fraction;
+    const int exponentField = exponent + bias;
+    // Rounding into E4M3's reserved NaN encoding is also overflow.
+    if (exponentField > maxFiniteExponent ||
+        (ocpE4M3 && exponentField == maxFiniteExponent &&
+         fraction == fractionLimit - 1)) {
+        if (fpEnv)
+            zttAccrueFpFlags(*fpEnv, ZttFpFlagOF | ZttFpFlagNX);
+        return zttFloatOverflowBits(type, negative);
+    }
+    return sign | (uint64_t(exponentField) << fractionBits) | fraction;
 }
 
 } // anonymous namespace

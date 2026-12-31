@@ -636,24 +636,12 @@ zttScaleIntegerAcc(const ZttWideInt &value, const ZttWideInt &exponent,
         (addend << amount) + value, amount, mode);
 }
 
-inline long double
-zttScaleFloat(long double value, const ZttWideInt &exponent)
-{
-    if (value == 0.0L || exponent == 0)
-        return value;
-    const ZttWideInt maxInt = std::numeric_limits<int>::max();
-    const ZttWideInt minInt = std::numeric_limits<int>::min();
-    if (exponent > maxInt)
-        return std::copysign(std::numeric_limits<long double>::infinity(),
-                             value);
-    if (exponent < minInt)
-        return std::copysign(0.0L, value);
-    return std::ldexp(value, exponent.convert_to<int>());
-}
-
 inline int
 zttNarrowScaleExponent(const ZttWideInt &exponent)
 {
+    // Even for binary64, larger positive shifts dominate any finite addend
+    // and overflow. Larger negative shifts leave only a nonzero contribution
+    // smaller than half the minimum subnormal.
     const ZttWideInt limit = 4096;
     if (exponent > limit)
         return 4096;
@@ -711,10 +699,6 @@ zttExecuteIntegerElement(
     case ZttElemwiseOp::RdexpAcc: value = zttScaleIntegerAcc(
         av, -(scalarExponent ? *scalarExponent : bv), oldv,
         destType.integerRounding); break;
-    case ZttElemwiseOp::CmovGe: result = av < 0 ? old : b; return true;
-    case ZttElemwiseOp::CmovLt: result = av < 0 ? b : old; return true;
-    case ZttElemwiseOp::SelectGe: result = av < 0 ? 0 : b; return true;
-    case ZttElemwiseOp::SelectLt: result = av < 0 ? b : 0; return true;
     case ZttElemwiseOp::CmpGe:
         result = av >= bv ? zttBitMask128(destType.bits) : 0;
         return true;
@@ -1221,6 +1205,50 @@ zttEncodeDyadic(const ZttDyadic &value, const ZttTypeInfo &type,
     return sign | (field << fractionBits) | (significand & (hidden - 1));
 }
 
+inline unsigned __int128
+zttScaleFloatElement(ZttFpEnv &fpEnv, unsigned __int128 source,
+    const ZttTypeInfo &sourceType, const ZttWideInt &exponent,
+    unsigned __int128 addend, const ZttTypeInfo &destType, bool accumulate)
+{
+    if (zttFloatIsNaN(source, sourceType) ||
+        (accumulate && zttFloatIsNaN(addend, destType))) {
+        if (zttFloatIsSignalingNaN(source, sourceType) ||
+            (accumulate && zttFloatIsSignalingNaN(addend, destType))) {
+            zttAccrueFpFlags(fpEnv, ZttFpFlagNV);
+        }
+        return zttFloatCanonicalNaN(destType);
+    }
+
+    const auto isInfinity = [](unsigned __int128 raw,
+                               const ZttTypeInfo &type) {
+        return type.hasInfinity &&
+               zttFloatExponent(raw, type) == zttBitMask(type.expWidth) &&
+               zttFloatFraction(raw, type) == 0;
+    };
+    const bool sourceInf = isInfinity(source, sourceType);
+    const bool addendInf = accumulate && isInfinity(addend, destType);
+    if (sourceInf || addendInf) {
+        const bool sourceNegative = zttElemNegative(source, sourceType);
+        const bool addendNegative = zttElemNegative(addend, destType);
+        if (sourceInf && addendInf && sourceNegative != addendNegative) {
+            zttAccrueFpFlags(fpEnv, ZttFpFlagNV);
+            return zttFloatCanonicalNaN(destType);
+        }
+        const bool negative = sourceInf ? sourceNegative : addendNegative;
+        const auto infinity = std::numeric_limits<long double>::infinity();
+        return zttRoundFloat(negative ? -infinity : infinity, destType,
+                             &fpEnv);
+    }
+
+    auto scaled = zttDecodeDyadic(source, sourceType);
+    scaled.exponent += zttNarrowScaleExponent(exponent);
+    if (accumulate) {
+        scaled = zttDyadicAdd(zttDecodeDyadic(addend, destType), scaled,
+                              destType.rounding);
+    }
+    return zttEncodeDyadic(scaled, destType, fpEnv);
+}
+
 inline bool
 zttTryExactFloatElement(ZttFpEnv &fpEnv, unsigned __int128 a,
     unsigned __int128 b, unsigned __int128 old,
@@ -1352,28 +1380,6 @@ zttTrySoftFloatElement(
             static_cast<uint16_t>(a), static_cast<uint16_t>(b),
             zttNarrowFloatFormat(destType),
             zttBackendRounding(destType.rounding));
-        return true;
-    }
-
-    if (op == ZttElemwiseOp::CmovGe || op == ZttElemwiseOp::CmovLt ||
-        op == ZttElemwiseOp::SelectGe ||
-        op == ZttElemwiseOp::SelectLt) {
-        if (!zttIsSoftFloatType(lhsType))
-            return false;
-        if (zttSoftFloatIsSignalingNaN(a, lhsType))
-            zttAccrueFpFlags(fpEnv, ZttFpFlagNV);
-        const bool unordered = zttSoftFloatIsNaN(a, lhsType);
-        const bool less = !unordered && zttSoftFloatLess(a, 0, lhsType);
-        const bool greaterEqual = !unordered &&
-            zttSoftFloatLessEqual(0, a, lhsType);
-        const bool take =
-            (op == ZttElemwiseOp::CmovGe ||
-             op == ZttElemwiseOp::SelectGe) ? greaterEqual : less;
-        if (op == ZttElemwiseOp::CmovGe ||
-            op == ZttElemwiseOp::CmovLt)
-            result = take ? b : old;
-        else
-            result = take ? b : 0;
         return true;
     }
 
@@ -1589,6 +1595,36 @@ zttExecuteElementwise(ExecContext *xc, ZttFpEnv &fpEnv,
                 op == ZttElemwiseOp::RdexpAcc;
             const unsigned __int128 old = readsDest ? zttReadTileElement(
                 dest, destType, len, row, col) : 0;
+            if (op == ZttElemwiseOp::CmovGe ||
+                op == ZttElemwiseOp::CmovLt ||
+                op == ZttElemwiseOp::SelectGe ||
+                op == ZttElemwiseOp::SelectLt) {
+                // Only the predicate is numeric. Selected and preserved data
+                // are raw bits, so their sNaNs must not accrue FP exceptions.
+                bool less;
+                bool greaterEqual;
+                if (effectiveLhsType.isFloating) {
+                    if (zttSoftFloatIsSignalingNaN(a, effectiveLhsType))
+                        zttAccrueFpFlags(fpEnv, ZttFpFlagNV);
+                    const bool unordered =
+                        zttSoftFloatIsNaN(a, effectiveLhsType);
+                    less = !unordered &&
+                        zttSoftFloatLess(a, 0, effectiveLhsType);
+                    greaterEqual = !unordered &&
+                        zttSoftFloatLessEqual(0, a, effectiveLhsType);
+                } else {
+                    less = effectiveLhsType.isSigned &&
+                        ((a >> (effectiveLhsType.bits - 1)) & 1) != 0;
+                    greaterEqual = !less;
+                }
+                const bool take =
+                    (op == ZttElemwiseOp::CmovGe ||
+                     op == ZttElemwiseOp::SelectGe) ? greaterEqual : less;
+                // SelectGe/SelectLt do not read the destination; old is zero.
+                zttWriteTileElement(
+                    dest, destType, len, row, col, take ? b : old);
+                continue;
+            }
             unsigned __int128 softResult;
             if (!destType.isFloating && !effectiveLhsType.isFloating &&
                 !rhsType.isFloating) {
@@ -1606,60 +1642,20 @@ zttExecuteElementwise(ExecContext *xc, ZttFpEnv &fpEnv,
                 op == ZttElemwiseOp::LdexpAcc ||
                 op == ZttElemwiseOp::Rdexp ||
                 op == ZttElemwiseOp::RdexpAcc;
-            if (scaleOp && destType.isFloating &&
-                destType.hasDenormals) {
+            if (scaleOp && destType.isFloating) {
                 const auto scaleRaw = fixedExponent ? b : a;
                 const auto &scaleType = fixedExponent ? rhsType :
                     effectiveLhsType;
-                if (scaleType.isFloating && scaleType.hasDenormals &&
-                    std::isfinite(zttFloatValue(scaleRaw, scaleType)) &&
-                    std::isfinite(zttFloatValue(old, destType))) {
-                    ZttWideInt exponent = fixedExponent ? scalarExponent :
-                        zttWideInteger(b, rhsType);
-                    if (op == ZttElemwiseOp::Rdexp ||
-                        op == ZttElemwiseOp::RdexpAcc)
-                        exponent = -exponent;
-                    auto value = zttDecodeDyadic(scaleRaw, scaleType);
-                    value.exponent += zttNarrowScaleExponent(exponent);
-                    if (readsDest)
-                        value = zttDyadicAdd(zttDecodeDyadic(old, destType),
-                                             value, destType.rounding);
-                    zttWriteTileElement(dest, destType, len, row, col,
-                        zttEncodeDyadic(value, destType, fpEnv));
-                    continue;
-                }
-            }
-            if (scaleOp && zttIsNarrowFloatType(destType)) {
-                const bool leftScale = op == ZttElemwiseOp::Ldexp ||
-                    op == ZttElemwiseOp::LdexpAcc;
-                const auto scaleRaw = scalarValid && leftScale ? b : a;
-                const ZttTypeInfo &scaleType =
-                    scalarValid && leftScale ? rhsType : effectiveLhsType;
-                if (zttSameFloatEncoding(scaleType, destType)) {
-                    ZttWideInt exponent = fixedExponent ? scalarExponent :
-                        zttWideInteger(b, rhsType);
-                    if (!leftScale)
-                        exponent = -exponent;
-                    fpEnv.setRounding(destType.rounding);
-                    const int narrowExponent =
-                        zttNarrowScaleExponent(exponent);
-                    if (op == ZttElemwiseOp::LdexpAcc ||
-                        op == ZttElemwiseOp::RdexpAcc) {
-                        softResult = RiscvISA::ZttFloatBackend::scaleAdd(
-                            static_cast<uint16_t>(scaleRaw), narrowExponent,
-                            static_cast<uint16_t>(old),
-                            zttNarrowFloatFormat(destType),
-                            zttBackendRounding(destType.rounding));
-                    } else {
-                        softResult = RiscvISA::ZttFloatBackend::scale(
-                            static_cast<uint16_t>(scaleRaw), narrowExponent,
-                            zttNarrowFloatFormat(destType),
-                            zttBackendRounding(destType.rounding));
-                    }
-                    zttWriteTileElement(
-                        dest, destType, len, row, col, softResult);
-                    continue;
-                }
+                ZttWideInt exponent = fixedExponent ? scalarExponent :
+                    zttWideInteger(b, rhsType);
+                if (op == ZttElemwiseOp::Rdexp ||
+                    op == ZttElemwiseOp::RdexpAcc)
+                    exponent = -exponent;
+                const auto result = zttScaleFloatElement(
+                    fpEnv, scaleRaw, scaleType, exponent, old, destType,
+                    readsDest);
+                zttWriteTileElement(dest, destType, len, row, col, result);
+                continue;
             }
             if (zttTryExactFloatElement(
                     fpEnv, a, b, old, destType, effectiveLhsType, rhsType,
@@ -1722,40 +1718,49 @@ zttExecuteElementwise(ExecContext *xc, ZttFpEnv &fpEnv,
             case ZttElemwiseOp::MulAdd: value = av + bv * oldv; break;
             case ZttElemwiseOp::MulNeg: value = -(av * bv); break;
             case ZttElemwiseOp::MulSub: value = av - bv * oldv; break;
-            case ZttElemwiseOp::Ldexp: {
-                const ZttWideInt exponent = fixedExponent ? scalarExponent :
-                    zttWideInteger(b, rhsType);
-                value = zttScaleFloat(fixedExponent ? bv : av, exponent);
+            case ZttElemwiseOp::Exp2:
+                value = std::exp2(av);
+                // The host exponential can itself overflow or underflow at
+                // finite arguments far outside the destination range. Preserve
+                // the range exception instead of letting the host zero or
+                // infinity reach zttRoundFloat without its required flags.
+                if (std::isfinite(av) && std::isinf(value)) {
+                    zttAccrueFpFlags(fpEnv, ZttFpFlagOF | ZttFpFlagNX);
+                    zttWriteTileElement(dest, destType, len, row, col,
+                        zttFloatOverflowBits(destType, false));
+                    continue;
+                }
+                if (std::isfinite(av) && value == 0.0L) {
+                    zttAccrueFpFlags(fpEnv, ZttFpFlagUF | ZttFpFlagNX);
+                    zttWriteTileElement(dest, destType, len, row, col,
+                        zttFloatUnderflowBits(destType, false));
+                    continue;
+                }
+                if (av != 0.0L && value == 1.0L) {
+                    // The exact result is on the side of one given by the
+                    // input sign. Keep that information for directed rounding.
+                    const auto rounding = destType.rounding;
+                    auto result = zttFloatOne(destType);
+                    if (av > 0.0L && (rounding == ZttRoundingMode::Rup ||
+                                      rounding == ZttRoundingMode::Rno)) {
+                        ++result;
+                    } else if (av < 0.0L &&
+                               (rounding == ZttRoundingMode::Rdn ||
+                                rounding == ZttRoundingMode::Rtz ||
+                                rounding == ZttRoundingMode::Rno)) {
+                        --result;
+                    }
+                    zttAccrueFpFlags(fpEnv, ZttFpFlagNX);
+                    zttWriteTileElement(dest, destType, len, row, col, result);
+                    continue;
+                }
+                // For every finite non-integral binary input, 2^x is
+                // irrational. The host approximation can nevertheless land
+                // exactly on a destination value, hiding NX from the later
+                // conversion, so accrue it from the exact operation itself.
+                if (std::isfinite(av) && std::trunc(av) != av)
+                    zttAccrueFpFlags(fpEnv, ZttFpFlagNX);
                 break;
-            }
-            case ZttElemwiseOp::LdexpAcc: {
-                const ZttWideInt exponent = fixedExponent ? scalarExponent :
-                    zttWideInteger(b, rhsType);
-                const long double scaled = zttScaleFloat(
-                    fixedExponent ? bv : av, exponent);
-                value = oldv + scaled;
-                if (value == 0.0L)
-                    value = zttSignedZero(zttExactAddNegativeZero(
-                        oldv, scaled, destType.rounding));
-                break;
-            }
-            case ZttElemwiseOp::Rdexp: {
-                const ZttWideInt exponent = fixedExponent ? scalarExponent :
-                    zttWideInteger(b, rhsType);
-                value = zttScaleFloat(av, -exponent);
-                break;
-            }
-            case ZttElemwiseOp::RdexpAcc: {
-                const ZttWideInt exponent = fixedExponent ? scalarExponent :
-                    zttWideInteger(b, rhsType);
-                const long double scaled = zttScaleFloat(av, -exponent);
-                value = oldv + scaled;
-                if (value == 0.0L)
-                    value = zttSignedZero(zttExactAddNegativeZero(
-                        oldv, scaled, destType.rounding));
-                break;
-            }
-            case ZttElemwiseOp::Exp2: value = std::exp2(av); break;
             case ZttElemwiseOp::Cos: value = std::cos(av); break;
             case ZttElemwiseOp::Rec:
                 if (lhsType.isFloating && av == 0.0L)
@@ -1791,22 +1796,6 @@ zttExecuteElementwise(ExecContext *xc, ZttFpEnv &fpEnv,
                 value = scalarValid ? av - std::log2(std::fabs(bv)) :
                                       bv - std::log2(std::fabs(av));
                 break;
-            case ZttElemwiseOp::CmovGe:
-                zttWriteTileElement(dest, destType, len, row, col,
-                    av >= 0.0L ? b : old);
-                continue;
-            case ZttElemwiseOp::CmovLt:
-                zttWriteTileElement(dest, destType, len, row, col,
-                    av < 0.0L ? b : old);
-                continue;
-            case ZttElemwiseOp::SelectGe:
-                zttWriteTileElement(dest, destType, len, row, col,
-                    av >= 0.0L ? b : 0);
-                continue;
-            case ZttElemwiseOp::SelectLt:
-                zttWriteTileElement(dest, destType, len, row, col,
-                    av < 0.0L ? b : 0);
-                continue;
             case ZttElemwiseOp::CmpGe: comparison = av >= bv; break;
             case ZttElemwiseOp::CmpLt: comparison = av < bv; break;
             case ZttElemwiseOp::And: case ZttElemwiseOp::AndNot:
