@@ -133,12 +133,12 @@ jobs:
               working-directory: ${{ github.workspace }}
               run: scons build/ALL/gem5.fast -j "$CI_BUILD_JOBS"
 
-# Custom Ztt floating-point unit tests and mixed-input ISA regression.
+# Ztt unit tests and AME regressions.
     ztt-tests:
         name: ztt-float-unit-test
         runs-on: [self-hosted, linux, x64, bosc, open]
         if: github.event.pull_request.draft == false
-        timeout-minutes: 120
+        timeout-minutes: 150
         defaults:
             run:
                 shell: bash
@@ -191,6 +191,26 @@ jobs:
               run: |
                   make -C example/gemm_mixed_source_types test \
                     2>&1 | tee ci-results/ztt-mixed-types.log
+
+            - name: Run floating-point scaling ISA regression
+              timeout-minutes: 5
+              run: |
+                  make -C tests/test-progs/ztt test-scaling \
+                    2>&1 | tee ci-results/ztt-scale.log
+
+            - name: Run floating-point exponential ISA regression
+              timeout-minutes: 5
+              run: |
+                  make -C tests/test-progs/ztt test-exp2 \
+                    2>&1 | tee ci-results/ztt-exp2.log
+
+            - name: Run AME instruction regression
+              timeout-minutes: 30
+              run: |
+                  export REPORT_DIR="$RUNNER_TEMP/inst-test"
+                  /nfs/share/ci-runner-RAISA/gem5_run_files/inst-test/run.sh \
+                    "$GITHUB_WORKSPACE/build/RISCV/gem5.opt" \
+                    "$GITHUB_WORKSPACE/example/ame_config.py"
 
     example-operator-tests:
         name: example-operator-tests
