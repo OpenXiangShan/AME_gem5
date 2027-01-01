@@ -33,6 +33,10 @@
 
 // ================== Ztt configuration instruction support =================
 output header {{
+#include "arch/riscv/isa.hh"
+#include "arch/riscv/regs/matrix.hh"
+#include "cpu/thread_context.hh"
+
 class ZttStaticInst : public RiscvStaticInst
 {
   protected:
@@ -43,7 +47,41 @@ class ZttStaticInst : public RiscvStaticInst
     Fault
     checkAccess(ExecContext *xc, bool requireOwner = true) const
     {
-        return RiscvISA::checkAMEEnabled(xc, machInst, requireOwner);
+        Fault fault = RiscvISA::checkAMEEnabled(xc, machInst, requireOwner);
+        if (fault != NoFault)
+            return fault;
+
+        const auto *isa = static_cast<RiscvISA::ISA *>(
+            xc->tcBase()->getIsaPtr());
+        const auto valid = [isa](const RegId &reg) {
+            if (!reg.is(MatRegClass))
+                return true;
+            const uint32_t index = reg.index();
+            if (index < RiscvISA::ZttAccRegBase)
+                return index - RiscvISA::ZttMatRegBase < isa->ameNumMRegs();
+            if (index < RiscvISA::ZttMatDataRegBase)
+                return index - RiscvISA::ZttAccRegBase < isa->ameNumAccRegs();
+            if (index < RiscvISA::ZttAccDataRegBase)
+                return index - RiscvISA::ZttMatDataRegBase <
+                       isa->ameNumMRegs();
+            return index < RiscvISA::NumMatRegs &&
+                   index - RiscvISA::ZttAccDataRegBase < isa->ameNumAccRegs();
+        };
+        // Check encoded operands before generated register/datatype reads.
+        // Datatype-dependent implicit spans are validated by zttMSpan and
+        // the individual instruction after datatype support is established.
+        for (int i = 0; i < numSrcRegs(); ++i) {
+            if (!valid(srcRegIdx(i)))
+                return std::make_shared<IllegalInstFault>(
+                    "AME source register exceeds configured count", machInst);
+        }
+        for (int i = 0; i < numDestRegs(); ++i) {
+            if (!valid(destRegIdx(i)))
+                return std::make_shared<IllegalInstFault>(
+                    "AME destination register exceeds configured count",
+                    machInst);
+        }
+        return NoFault;
     }
 
     void
@@ -713,13 +751,11 @@ zttCheckStructuralReg(ExecContext *xc, uint32_t idx, bool accumulator)
 {
     const uint32_t first = accumulator ? RiscvISA::ZttAccStructuralIndexBase :
                                          0;
-    const uint32_t count = accumulator ? RiscvISA::NumZttAccRegs :
-                                         RiscvISA::NumZttMatRegs;
-    if (idx < first || idx >= first + count) {
-        zttSetUnsupported(xc);
-        return false;
-    }
-    return true;
+    const auto *isa = static_cast<RiscvISA::ISA *>(
+        xc->tcBase()->getIsaPtr());
+    const uint32_t count = accumulator ? isa->ameNumAccRegs() :
+                                         isa->ameNumMRegs();
+    return idx >= first && idx - first < count;
 }
 
 inline bool
@@ -840,8 +876,10 @@ inline bool
 zttGetDatatype(ExecContext *xc, uint32_t idx, bool accumulator, RegVal raw,
                ZttTypeInfo &info)
 {
-    return zttCheckStructuralReg(xc, idx, accumulator) &&
-           zttDecodeType(xc, raw, info);
+    // The instruction's access check has already rejected any unimplemented
+    // encoded register with Illegal Instruction, before datatype reads.
+    assert(zttCheckStructuralReg(xc, idx, accumulator));
+    return zttDecodeType(xc, raw, info);
 }
 
 inline bool
@@ -905,15 +943,17 @@ zttGroupSize(ExecContext *xc, const ZttTypeInfo &type, uint32_t &groupSize)
 }
 
 inline bool
-zttMSpan(uint32_t base, uint32_t squareCount, uint32_t packFactor,
-         uint32_t groupSize, uint32_t &span)
+zttMSpan(ExecContext *xc, uint32_t base, uint32_t squareCount,
+         uint32_t packFactor, uint32_t groupSize, uint32_t &span)
 {
-    if (!squareCount || !packFactor || squareCount % packFactor)
+    if (!squareCount || !packFactor || !groupSize ||
+        squareCount % packFactor)
         return false;
     span = packFactor > 1 ? squareCount / packFactor :
                             squareCount * groupSize;
     return span && base % groupSize == 0 &&
-           base + span <= RiscvISA::NumZttMatRegs;
+           base + span <= static_cast<RiscvISA::ISA *>(
+               xc->tcBase()->getIsaPtr())->ameNumMRegs();
 }
 
 using ZttMRegArray = std::array<RiscvISA::MatRegContainer,

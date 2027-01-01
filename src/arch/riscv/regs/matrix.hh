@@ -52,11 +52,12 @@ using mreg_t = MatRegContainer;
 
 // Ztt stays RISC-V-specific by reserving non-overlapping ranges in the
 // existing RISC-V matrix register file. The instruction fields are bank-local
-// selectors: e.g., md=5 selects ZttMD5, not physical index 53.
+// selectors. These constants reserve storage capacity, not the number of
+// registers enabled by an ISA configuration.
 const int ZttMatRegBase = 0;
 const int NumZttMatRegs = 32;
 const int ZttAccRegBase = ZttMatRegBase + NumZttMatRegs;
-const int NumZttAccRegs = 4;
+const int NumZttAccRegs = 16;
 const int ZttMatDataRegBase = ZttAccRegBase + NumZttAccRegs;
 const int NumZttMatDataRegs = NumZttMatRegs;
 const int ZttAccDataRegBase = ZttMatDataRegBase + NumZttMatDataRegs;
@@ -81,6 +82,9 @@ const std::vector<std::string> MatRegNames = {
 
     // Ztt structural accumulators, selected by ad/acc fields.
     "ztt_acc0", "ztt_acc1", "ztt_acc2", "ztt_acc3",
+    "ztt_acc4", "ztt_acc5", "ztt_acc6", "ztt_acc7",
+    "ztt_acc8", "ztt_acc9", "ztt_acc10", "ztt_acc11",
+    "ztt_acc12", "ztt_acc13", "ztt_acc14", "ztt_acc15",
 
     // Ztt datatype registers. Only their low RegVal is architecturally
     // meaningful; their matrix-container storage keeps these physical
@@ -95,7 +99,10 @@ const std::vector<std::string> MatRegNames = {
     "ztt_md28", "ztt_md29", "ztt_md30", "ztt_md31",
 
     // Ztt accumulator datatype registers.
-    "ztt_ad0", "ztt_ad1", "ztt_ad2", "ztt_ad3"
+    "ztt_ad0", "ztt_ad1", "ztt_ad2", "ztt_ad3",
+    "ztt_ad4", "ztt_ad5", "ztt_ad6", "ztt_ad7",
+    "ztt_ad8", "ztt_ad9", "ztt_ad10", "ztt_ad11",
+    "ztt_ad12", "ztt_ad13", "ztt_ad14", "ztt_ad15"
 };
 
 inline TypedRegClassOps<RiscvISA::MatRegContainer> matRegClassOps;

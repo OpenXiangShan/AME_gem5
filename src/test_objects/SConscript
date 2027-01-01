@@ -35,3 +35,8 @@ if env['CONF']['USE_TEST_OBJECTS']:
         'SparseHistStatTester',
     ])
     Source('stat_tester.cc')
+
+    if env['CONF']['USE_RISCV_ISA']:
+        SimObject('RiscvAMEStateTester.py',
+                  sim_objects=['RiscvAMEStateTester'])
+        Source('riscv_ame_state_tester.cc')

@@ -319,7 +319,11 @@ ISA::ISA(const Params &p)
       _reportedExtensions(p.reported_extensions),
       _wfiResumeOnPending(p.wfi_resume_on_pending),
       _ameBackendState(p.ame_backend_state),
-      _ameMaxIntDtype(p.ame_max_int_dtype)
+      _ameMaxIntDtype(p.ame_max_int_dtype),
+      _ameNlen(p.ame_nlen),
+      _ameUds(p.ame_uds),
+      _ameNumMRegs(p.ame_num_m_regs),
+      _ameNumAccRegs(p.ame_num_acc_regs)
 {
     fatal_if(_ameBackendState != "available" &&
              _ameBackendState != "busy" &&
@@ -330,6 +334,31 @@ ISA::ISA(const Params &p)
              _ameBackendState != "impl_success" &&
              _ameBackendState != "impl_failure",
              "Unknown AME backend state '%s'", _ameBackendState.c_str());
+
+    fatal_if(!_ameNlen || (_ameNlen & (_ameNlen - 1)),
+             "ame_nlen=%u: AME Ztt requires a positive power of two",
+             _ameNlen);
+    fatal_if(!_ameUds || (_ameUds & (_ameUds - 1)),
+             "ame_uds=%llu: AME Ztt requires a positive power of two",
+             _ameUds);
+    fatal_if(_ameNumMRegs != 16 && _ameNumMRegs != 32,
+             "ame_num_m_regs=%u: expected 16 or 32", _ameNumMRegs);
+    fatal_if(
+        _ameNumAccRegs != 1 && _ameNumAccRegs != 2 && _ameNumAccRegs != 4 &&
+            _ameNumAccRegs != 8 && _ameNumAccRegs != 16,
+        "ame_num_acc_regs=%u: expected 1, 2, 4, 8, or 16", _ameNumAccRegs);
+
+    // Bound before multiplication, including Acc's largest supported datatype.
+    const uint64_t capacity = MatRegContainer::size() * 8;
+    const uint64_t width = std::max<uint64_t>(_ameUds, 128);
+    fatal_if(width > capacity || _ameNlen > capacity / width / _ameNlen,
+             "ame_nlen=%u, ame_uds=%llu: exceeds gem5's %llu-bit matrix "
+             "storage capacity (including a 128-bit Acc square)",
+             _ameNlen, _ameUds, capacity);
+    fatal_if((uint64_t(_ameNlen) * _ameNlen * _ameUds) % 8,
+             "ame_nlen=%u, ame_uds=%llu: M register size must be an "
+             "integer number of bytes",
+             _ameNlen, _ameUds);
 
     _regClasses.push_back(&intRegClass);
     _regClasses.push_back(&floatRegClass);
@@ -388,6 +417,20 @@ bool ISA::inUserMode() const
 void
 ISA::copyRegsFrom(ThreadContext *src)
 {
+    const auto *source = dynamic_cast<const ISA *>(src->getIsaPtr());
+    fatal_if(!source, "Cannot copy AME state from a non-RISC-V ISA");
+    const auto check = [](const char *parameter, uint64_t saved,
+                          uint64_t configured) {
+        fatal_if(saved != configured,
+                 "AME state copy configuration mismatch: %s source=%llu "
+                 "target=%llu",
+                 parameter, saved, configured);
+    };
+    check("ame_nlen", source->ameNlen(), ameNlen());
+    check("ame_uds", source->ameUds(), ameUds());
+    check("ame_num_m_regs", source->ameNumMRegs(), ameNumMRegs());
+    check("ame_num_acc_regs", source->ameNumAccRegs(), ameNumAccRegs());
+
     // First loop through the integer registers.
     for (auto &id: intRegClass)
         tc->setReg(id, src->getReg(id));
@@ -508,8 +551,8 @@ void ISA::clear()
     miscRegFile[MISCREG_NMIE] = reportsExtension("Smrnmi") ? 0 : 1;
 
     miscRegFile[MISCREG_AMESTATUS] = 0;
-    miscRegFile[MISCREG_AMENLEN] = 4;
-    miscRegFile[MISCREG_AMEUDSZ] = 32;
+    miscRegFile[MISCREG_AMENLEN] = _ameNlen;
+    miscRegFile[MISCREG_AMEUDSZ] = _ameUds;
     miscRegFile[MISCREG_AMESTYPE] = 0;
     miscRegFile[MISCREG_AMEOWN] = 0;
     miscRegFile[MISCREG_AMEFFLAGS] = 0;
@@ -1181,14 +1224,62 @@ ISA::serialize(CheckpointOut &cp) const
     BaseISA::serialize(cp);
 
     DPRINTF(Checkpoint, "Serializing Riscv Misc Registers\n");
+    paramOut(cp, "ame_reg_layout_version", uint32_t(1));
+    paramOut(cp, "ame_nlen", _ameNlen);
+    paramOut(cp, "ame_uds", _ameUds);
+    paramOut(cp, "ame_num_m_regs", _ameNumMRegs);
+    paramOut(cp, "ame_num_acc_regs", _ameNumAccRegs);
     SERIALIZE_CONTAINER(miscRegFile);
+}
+
+void
+ISA::loadState(CheckpointIn &cp)
+{
+    // BaseCPU registers the ISA's thread context only for active CPUs.
+    // A newly added switched-out CPU has no saved architectural state;
+    // its ISA will receive state through the checked copyRegsFrom path.
+    fatal_if(tc && !tc->getCpuPtr()->switchedOut() &&
+                 !cp.sectionExists(name()),
+             "AME checkpoint is missing ISA section %s; regenerate the "
+             "checkpoint with the current AME register layout",
+             name());
+    SimObject::loadState(cp);
 }
 
 void
 ISA::unserialize(CheckpointIn &cp)
 {
+    uint32_t layout = 0;
+    fatal_if(!optParamIn(cp, "ame_reg_layout_version", layout, false),
+             "AME checkpoint is missing ame_reg_layout_version; old register "
+             "layouts are incompatible, regenerate the checkpoint");
+    fatal_if(layout != 1,
+             "AME checkpoint register layout version %u is "
+             "incompatible with version 1",
+             layout);
+    const auto check = [&cp](const char *parameter, uint64_t configured) {
+        uint64_t saved = 0;
+        fatal_if(!optParamIn(cp, parameter, saved, false),
+                 "AME checkpoint is missing parameter %s", parameter);
+        fatal_if(saved != configured,
+                 "AME checkpoint configuration mismatch: %s saved=%llu "
+                 "configured=%llu",
+                 parameter, saved, configured);
+    };
+    check("ame_nlen", _ameNlen);
+    check("ame_uds", _ameUds);
+    check("ame_num_m_regs", _ameNumMRegs);
+    check("ame_num_acc_regs", _ameNumAccRegs);
+
     DPRINTF(Checkpoint, "Unserializing Riscv Misc Registers\n");
     UNSERIALIZE_CONTAINER(miscRegFile);
+    fatal_if(miscRegFile.size() != NUM_PHYS_MISCREGS,
+             "AME checkpoint miscellaneous register count mismatch");
+    fatal_if(miscRegFile[MISCREG_AMENLEN] != _ameNlen ||
+                 miscRegFile[MISCREG_AMEUDSZ] != _ameUds,
+             "AME checkpoint capability CSR values disagree with "
+             "ame_nlen=%u, ame_uds=%llu",
+             _ameNlen, _ameUds);
 }
 
 void

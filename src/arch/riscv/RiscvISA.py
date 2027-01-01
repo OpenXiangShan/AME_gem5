@@ -587,6 +587,15 @@ class RiscvISA(BaseISA):
         "pending.",
     )
 
+    ame_nlen = Param.UInt32(4, "AME tile side length in elements (1, 2, or 4)")
+    ame_uds = Param.UInt64(32, "AME unit datatype size in bits")
+    ame_num_m_regs = Param.UInt32(
+        32, "Implemented AME M/Md registers (16 or 32)"
+    )
+    ame_num_acc_regs = Param.UInt32(
+        4, "Implemented AME Acc/Ad registers (1, 2, 4, 8, or 16)"
+    )
+
     ame_backend_state = Param.String(
         "available",
         "AME acquisition backend state: available, busy, unsupported, "
@@ -741,6 +750,34 @@ class RiscvISA(BaseISA):
 
         return isa_string
 
+    def _validate_ame_parameters(self):
+        nlen = int(self.ame_nlen)
+        uds = int(self.ame_uds)
+        m_regs = int(self.ame_num_m_regs)
+        acc_regs = int(self.ame_num_acc_regs)
+        for name, value in (("ame_nlen", nlen), ("ame_uds", uds)):
+            if value <= 0 or value & (value - 1):
+                raise ValueError(
+                    f"{name}={value}: AME Ztt requires a positive power of two"
+                )
+        if m_regs not in (16, 32):
+            raise ValueError(f"ame_num_m_regs={m_regs}: expected 16 or 32")
+        if acc_regs not in (1, 2, 4, 8, 16):
+            raise ValueError(
+                f"ame_num_acc_regs={acc_regs}: expected 1, 2, 4, 8, or 16"
+            )
+        if (nlen * nlen * uds) % 8:
+            raise ValueError(
+                f"ame_nlen={nlen}, ame_uds={uds}: M register size must "
+                "be an integer number of bytes"
+            )
+        if nlen * nlen * max(uds, 128) > 2048:
+            raise ValueError(
+                f"ame_nlen={nlen}, ame_uds={uds}: exceeds gem5's 2048-bit "
+                "matrix storage capacity (including a 128-bit Acc square)"
+            )
+
     def getCCParams(self):
+        self._validate_ame_parameters()
         self.reported_extensions = self.get_reported_extensions()
         return super().getCCParams()

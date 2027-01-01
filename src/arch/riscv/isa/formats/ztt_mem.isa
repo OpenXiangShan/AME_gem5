@@ -153,7 +153,7 @@ def zttLoadTileBehaviour(column_major, timing):
         if (!zttPackFactor(xc, type, squares) ||
             !zttGroupSize(xc, type, groupSize))
             return NoFault;
-        if (!zttMSpan(ZTT_MD, squares, squares, groupSize, regSpan))
+        if (!zttMSpan(xc, ZTT_MD, squares, squares, groupSize, regSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME load register span", machInst);
         const uint32_t elementBytes = (type.bits + 7) / 8;
@@ -214,7 +214,7 @@ def zttLoadInitiateBehaviour():
             xc->setMemAccPredicate(false);
             return NoFault;
         }
-        if (!zttMSpan(ZTT_MD, squares, squares, groupSize, regSpan))
+        if (!zttMSpan(xc, ZTT_MD, squares, squares, groupSize, regSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME load register span", machInst);
         const uint32_t elementBytes = (type.bits + 7) / 8;
@@ -246,7 +246,7 @@ def zttStoreTileBehaviour(column_major):
             xc->setMemAccPredicate(false);
             return NoFault;
         }
-        if (!zttMSpan(ZTT_STORE_MS1, squares, squares, groupSize, regSpan))
+        if (!zttMSpan(xc, ZTT_STORE_MS1, squares, squares, groupSize, regSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME store register span", machInst);
         const uint32_t elementBytes = (type.bits + 7) / 8;
@@ -303,7 +303,8 @@ def zttStridedGeometry(transposed):
             !zttGroupSize(xc, type, groupSize) ||
             !zttPackedTileFits(xc, type, len, squares))
             return NoFault;
-        if (!zttMSpan(zttRegSelector, squares, squares, groupSize, regSpan))
+        if (!zttMSpan(xc, zttRegSelector, squares, squares, groupSize,
+                      regSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME strided register span", machInst);
         const uint32_t elementBytes = (type.bits + 7) / 8;
@@ -547,11 +548,12 @@ def zttWholeLoadBehaviour(timing):
         const uint64_t len = xc->readMiscReg(MISCREG_AMENLEN);
         const uint64_t unitBits = xc->readMiscReg(MISCREG_AMEUDSZ);
         const uint64_t totalBits = len * len * unitBits;
-        if (!len || unitBits < 8 || unitBits %% 8 ||
-            totalBits / 8 > RiscvISA::MatRegContainer::size())
+        if (!len || !unitBits || !totalBits || totalBits %% 8 ||
+            totalBits > RiscvISA::MatRegContainer::size() * 8)
             return std::make_shared<IllegalInstFault>(
                 "invalid AME whole-register transfer size", machInst);
-        if (zttBase %% (unitBits / 8))
+        const uint64_t alignment = (unitBits + 7) / 8;
+        if (zttBase %% alignment)
             return std::make_shared<AddressFault>(
                 zttBase, LOAD_ADDR_MISALIGNED);
         const uint32_t memSize = totalBits / 8;
@@ -569,11 +571,12 @@ def zttWholeLoadInitiateBehaviour():
         const uint64_t len = xc->readMiscReg(MISCREG_AMENLEN);
         const uint64_t unitBits = xc->readMiscReg(MISCREG_AMEUDSZ);
         const uint64_t totalBits = len * len * unitBits;
-        if (!len || unitBits < 8 || unitBits % 8 ||
-            totalBits / 8 > RiscvISA::MatRegContainer::size())
+        if (!len || !unitBits || !totalBits || totalBits % 8 ||
+            totalBits > RiscvISA::MatRegContainer::size() * 8)
             return std::make_shared<IllegalInstFault>(
                 "invalid AME whole-register transfer size", machInst);
-        if (zttBase % (unitBits / 8))
+        const uint64_t alignment = (unitBits + 7) / 8;
+        if (zttBase % alignment)
             return std::make_shared<AddressFault>(
                 zttBase, LOAD_ADDR_MISALIGNED);
         const uint32_t memSize = totalBits / 8;
@@ -586,11 +589,12 @@ def zttWholeStoreBehaviour():
         const uint64_t len = xc->readMiscReg(MISCREG_AMENLEN);
         const uint64_t unitBits = xc->readMiscReg(MISCREG_AMEUDSZ);
         const uint64_t totalBits = len * len * unitBits;
-        if (!len || unitBits < 8 || unitBits % 8 ||
-            totalBits / 8 > RiscvISA::MatRegContainer::size())
+        if (!len || !unitBits || !totalBits || totalBits % 8 ||
+            totalBits > RiscvISA::MatRegContainer::size() * 8)
             return std::make_shared<IllegalInstFault>(
                 "invalid AME whole-register transfer size", machInst);
-        if (zttBase % (unitBits / 8))
+        const uint64_t alignment = (unitBits + 7) / 8;
+        if (zttBase % alignment)
             return std::make_shared<AddressFault>(
                 zttBase, STORE_ADDR_MISALIGNED);
         const uint32_t memSize = totalBits / 8;

@@ -133,7 +133,7 @@ jobs:
               working-directory: ${{ github.workspace }}
               run: scons build/ALL/gem5.fast -j "$CI_BUILD_JOBS"
 
-# Custom Ztt floating-point unit tests and mixed-input ISA regression.
+# Ztt floating-point, mixed-input GEMM and AME architecture tests.
     ztt-tests:
         name: ztt-float-unit-test
         runs-on: [self-hosted, linux, x64, bosc, open]
@@ -169,6 +169,10 @@ jobs:
             - name: Build RISC-V simulator and Ztt floating-point unit tests
               run: |
                   mkdir -p ci-results
+                  if [ ! -f build/RISCV/gem5.build/config ]; then
+                      scons defconfig build/RISCV build_opts/RISCV
+                  fi
+                  scons setconfig build/RISCV USE_TEST_OBJECTS=y
                   scons build/RISCV/gem5.opt \
                     build/RISCV/arch/riscv/insts/ztt_float.test.opt \
                     -j "$CI_BUILD_JOBS" 2>&1 | tee ci-results/ztt-build.log
@@ -191,6 +195,18 @@ jobs:
               run: |
                   make -C example/gemm_mixed_source_types test \
                     2>&1 | tee ci-results/ztt-mixed-types.log
+
+            - name: Run AME architecture parameter tests
+              timeout-minutes: 15
+              run: |
+                  make -C tests/ame/arch_params test \
+                    2>&1 | tee ci-results/ztt-arch-params.log
+
+            - name: Run AME lifecycle tests
+              timeout-minutes: 15
+              run: |
+                  make -C tests/ame/arch_params test-lifecycle \
+                    2>&1 | tee ci-results/ztt-lifecycle.log
 
     example-operator-tests:
         name: example-operator-tests
@@ -235,18 +251,6 @@ jobs:
                     gemm_fp32 gemm_int8 gemm_mixed \
                     gelu softmax mha ffn rope rmsnorm \
                     2>&1 | tee ci-results/example-operators.log
-
-            - name: Upload example test results
-              if: always()
-              uses: actions/upload-artifact@v7
-              with:
-                  name: example-operator-results-${{ github.run_id }}-${{ github.run_attempt }}
-                  path: |
-                      ci-results/example-*.log
-                      example/build/reports/
-                      example/*/build/reports/
-                      example/*/build/logs/
-                  if-no-files-found: warn
 
     ci-tests:
     # Wait for all independent checks, including both unit-test variants.

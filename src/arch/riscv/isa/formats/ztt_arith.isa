@@ -109,9 +109,9 @@ let {{
             const uint32_t rhsBase =
                 zttRhs - RiscvISA::ZttMatRegBase;
             uint32_t lhsSpan, rhsSpan;
-            if (!zttMSpan(lhsBase, squareCount, lhsPackFactor,
+            if (!zttMSpan(xc, lhsBase, squareCount, lhsPackFactor,
                           lhsGroupSize, lhsSpan) ||
-                !zttMSpan(rhsBase, squareCount, rhsPackFactor,
+                !zttMSpan(xc, rhsBase, squareCount, rhsPackFactor,
                           rhsGroupSize, rhsSpan)) {
                 return std::make_shared<IllegalInstFault>(
                     "invalid AME matrix-multiply register span", machInst);
@@ -2237,9 +2237,9 @@ let {{
                 zttDest - RiscvISA::ZttMatRegBase;
             const uint32_t matrixBase =
                 zttMatrix - RiscvISA::ZttMatRegBase;
-            if (!zttMSpan(destBase, squareCount, destPack, destGroup,
+            if (!zttMSpan(xc, destBase, squareCount, destPack, destGroup,
                           destSpan) ||
-                !zttMSpan(matrixBase, squareCount, matrixPack, matrixGroup,
+                !zttMSpan(xc, matrixBase, squareCount, matrixPack, matrixGroup,
                           matrixSpan))
                 return std::make_shared<IllegalInstFault>(
                     "invalid AME scalar register span", machInst);
@@ -2294,9 +2294,9 @@ let {{
                 zttDest - RiscvISA::ZttMatRegBase;
             const uint32_t srcBase =
                 zttSrc - RiscvISA::ZttMatRegBase;
-            if (!zttMSpan(destBase, squareCount, destPack, destGroup,
+            if (!zttMSpan(xc, destBase, squareCount, destPack, destGroup,
                           destSpan) ||
-                !zttMSpan(srcBase, squareCount, srcPack, srcGroup,
+                !zttMSpan(xc, srcBase, squareCount, srcPack, srcGroup,
                           srcSpan))
                 return std::make_shared<IllegalInstFault>(
                     "invalid AME unary register span", machInst);
@@ -2397,11 +2397,11 @@ let {{
                 zttLhs - RiscvISA::ZttMatRegBase;
             const uint32_t rhsBase =
                 zttRhs - RiscvISA::ZttMatRegBase;
-            if (!zttMSpan(destBase, squareCount, destPack, destGroup,
+            if (!zttMSpan(xc, destBase, squareCount, destPack, destGroup,
                           destSpan) ||
-                !zttMSpan(lhsBase, squareCount, lhsPack, lhsGroup,
+                !zttMSpan(xc, lhsBase, squareCount, lhsPack, lhsGroup,
                           lhsSpan) ||
-                !zttMSpan(rhsBase, squareCount, rhsPack, rhsGroup,
+                !zttMSpan(xc, rhsBase, squareCount, rhsPack, rhsGroup,
                           rhsSpan))
                 return std::make_shared<IllegalInstFault>(
                     "invalid AME elementwise register span", machInst);
@@ -2659,9 +2659,9 @@ def format ZttArithControlScalarOp(op, exponent, *flags) {{
         const uint32_t srcBase =
             zttMatrix - RiscvISA::ZttMatRegBase;
         uint32_t destSpan, srcSpan;
-        if (!zttMSpan(destBase, squareCount, destPack, destGroup,
+        if (!zttMSpan(xc, destBase, squareCount, destPack, destGroup,
                       destSpan) ||
-            !zttMSpan(srcBase, squareCount, srcPack, srcGroup, srcSpan))
+            !zttMSpan(xc, srcBase, squareCount, srcPack, srcGroup, srcSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME control-scalar register span", machInst);
         ZttMRegArray destSource{}, srcSource{}, result{};
@@ -2737,8 +2737,8 @@ def format ZttAxisScalarOp(column, broadcast, *flags) {{
             zttDest - RiscvISA::ZttMatRegBase;
         const uint32_t srcBase = zttSrc - RiscvISA::ZttMatRegBase;
         uint32_t destSpan, srcSpan;
-        if (!zttMSpan(destBase, 1, destPack, destGroup, destSpan) ||
-            !zttMSpan(srcBase, 1, srcPack, srcGroup, srcSpan))
+        if (!zttMSpan(xc, destBase, 1, destPack, destGroup, destSpan) ||
+            !zttMSpan(xc, srcBase, 1, srcPack, srcGroup, srcSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME axis register span", machInst);
         ZttMRegArray srcRegs{}, result{};
@@ -2892,7 +2892,7 @@ def format ZttTypedBroadcastOp(*flags) {{
         }
         const uint32_t destBase =
             zttDest - RiscvISA::ZttMatRegBase;
-        if (!zttMSpan(destBase, squares, squares, groupSize, destSpan))
+        if (!zttMSpan(xc, destBase, squares, squares, groupSize, destSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME broadcast register span", machInst);
         const unsigned __int128 raw =
@@ -2989,8 +2989,12 @@ def format ZttArithRowZipOp(*flags) {{
     code = '''
         ZttTypeInfo destType, lhsType, rhsType;
         uint32_t len;
-        if ((ZTT_MD & 1) || ZTT_MD + 1 >= RiscvISA::NumZttMatRegs ||
-            !zttGetDatatype(xc, zttDest, false, zttDestType, destType) ||
+        const auto *isa = static_cast<RiscvISA::ISA *>(
+            xc->tcBase()->getIsaPtr());
+        if ((ZTT_MD & 1) || ZTT_MD + 1 >= isa->ameNumMRegs())
+            return std::make_shared<IllegalInstFault>(
+                "invalid AME row-zip register span", machInst);
+        if (!zttGetDatatype(xc, zttDest, false, zttDestType, destType) ||
             !zttGetDatatype(xc, zttLhs, false, zttLhsType, lhsType) ||
             !zttGetDatatype(xc, zttRhs, false, zttRhsType, rhsType) ||
             !zttTileLen(xc, destType, len) ||
@@ -3029,9 +3033,13 @@ def format ZttArithRowUnzipOp(*flags) {{
     code = '''
         ZttTypeInfo destType, srcType;
         uint32_t len;
-        if ((ZTT_MD & 1) || ZTT_MD + 1 >= RiscvISA::NumZttMatRegs ||
-            ZTT_MS1 + 1 >= RiscvISA::NumZttMatRegs ||
-            !zttGetDatatype(xc, zttDest, false, zttDestType, destType) ||
+        const auto *isa = static_cast<RiscvISA::ISA *>(
+            xc->tcBase()->getIsaPtr());
+        if ((ZTT_MD & 1) || ZTT_MD + 1 >= isa->ameNumMRegs() ||
+            ZTT_MS1 + 1 >= isa->ameNumMRegs())
+            return std::make_shared<IllegalInstFault>(
+                "invalid AME row-unzip register span", machInst);
+        if (!zttGetDatatype(xc, zttDest, false, zttDestType, destType) ||
             !zttGetDatatype(xc, zttSrc, false, zttSrcType, srcType) ||
             !zttTileLen(xc, destType, len) ||
             !zttTileLen(xc, srcType, len))
@@ -3088,8 +3096,8 @@ def format ZttInPlaceZipOp(column, unzip, *flags) {{
         const uint32_t secondBase =
             zttSecond - RiscvISA::ZttMatRegBase;
         uint32_t firstSpan, secondSpan;
-        if (!zttMSpan(firstBase, 1, 1, groupSize, firstSpan) ||
-            !zttMSpan(secondBase, 1, 1, groupSize, secondSpan))
+        if (!zttMSpan(xc, firstBase, 1, 1, groupSize, firstSpan) ||
+            !zttMSpan(xc, secondBase, 1, 1, groupSize, secondSpan))
             return std::make_shared<IllegalInstFault>(
                 "invalid AME zip register span", machInst);
         ZttMRegArray firstSource{}, secondSource{};

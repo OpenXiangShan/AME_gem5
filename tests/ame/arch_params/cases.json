@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "config_order": [
+    "nlen",
+    "uds",
+    "m",
+    "acc"
+  ],
+  "configurations": {
+    "D": [
+      4,
+      32,
+      32,
+      4
+    ],
+    "L1": [
+      1,
+      8,
+      16,
+      1
+    ],
+    "L2": [
+      2,
+      2,
+      16,
+      2
+    ],
+    "L4": [
+      4,
+      1,
+      16,
+      8
+    ],
+    "H1": [
+      1,
+      2048,
+      32,
+      16
+    ],
+    "H2": [
+      2,
+      512,
+      16,
+      4
+    ],
+    "H4": [
+      4,
+      128,
+      32,
+      8
+    ],
+    "C": [
+      2,
+      16,
+      16,
+      2
+    ],
+    "S": [
+      2,
+      64,
+      32,
+      16
+    ]
+  },
+  "groups": [
+    {
+      "id": "csr",
+      "paths": [
+        "AMENLEN",
+        "AMEUDSZ"
+      ],
+      "expected": [
+        "success",
+        "Illegal on write"
+      ],
+      "assertions": [
+        "independent expected capability values",
+        "write traps preserve capability"
+      ]
+    },
+    {
+      "id": "priority",
+      "paths": [
+        "typed memory unsupported tuple",
+        "invalid encoded M before datatype/address"
+      ],
+      "expected": [
+        "UN",
+        "Illegal"
+      ],
+      "assertions": [
+        "uninitialized Md6 suppresses bad address",
+        "invalid M16 has mcause=2, UN=0"
+      ]
+    },
+    {
+      "id": "whole",
+      "paths": [
+        "mls.1r",
+        "mss.1r"
+      ],
+      "datatypes": [
+        "ignored"
+      ],
+      "expected": [
+        "success",
+        "misalignment"
+      ],
+      "assertions": [
+        "highest M accessible",
+        "N*N*UDS/8 exact bytes",
+        "prefix/suffix sentinel",
+        "minimum ceil(UDS/8) alignment including odd byte addresses",
+        "misaligned loads preserve M and misaligned stores preserve memory"
+      ]
+    },
+    {
+      "id": "fixed",
+      "paths": [
+        "mmove8/16/32/64.x.m",
+        "mmove8/16/32/64.m.x"
+      ],
+      "expected": [
+        "success when row wide enough",
+        "Illegal otherwise"
+      ],
+      "assertions": [
+        "independent whole-image cross reads/writes",
+        "row and 16-byte boundaries",
+        "last element",
+        "modulo position",
+        "unchanged illegal scalar/register"
+      ]
+    },
+    {
+      "id": "registers",
+      "paths": [
+        "msettyp",
+        "mgettyp",
+        "mls.1r",
+        "mss.1r",
+        "fixed moves",
+        "madd.ew source1/source2/destination"
+      ],
+      "expected": [
+        "highest valid",
+        "Illegal for M16..31 with M=16"
+      ],
+      "assertions": [
+        "no memory or valid M alias writes",
+        "trap count/cause",
+        "UN/fflags/xsat unchanged"
+      ]
+    },
+    {
+      "id": "acc-decode",
+      "paths": [
+        "asettyp",
+        "agettyp",
+        "mmulacc.2d",
+        "mmulaccneg.2d",
+        "mmulatacc.2d",
+        "mmulataccneg.2d",
+        "mmulbtacc.2d",
+        "mmulbtaccneg.2d",
+        "mzero.2d.acc",
+        "mmov.a.m",
+        "mmov.m.a"
+      ],
+      "selectors": [
+        "last implemented",
+        "first unimplemented",
+        31
+      ],
+      "datatypes": [
+        "signed unit or I4/I128 as geometry requires"
+      ],
+      "expected": [
+        "success",
+        "Illegal",
+        "UN only for pack > total ACC"
+      ],
+      "assertions": [
+        "all expanded decoder branches",
+        "distinct Ad readback",
+        "nonzero independent expected results for all six multiply variants",
+        "highest ACC non-aliasing and immediate zero readback",
+        "valid ACC and M unchanged after illegal operations"
+      ],
+      "encodings": {
+        "funct7_4a_4b_4d_4e_4f_50": "six multiply variants",
+        "funct7_51_sub00": "agettyp",
+        "funct7_51_sub01": "asettyp",
+        "funct7_51_sub1c": "mmov.m.a",
+        "funct7_51_sub1d": "mmov.a.m",
+        "funct7_53_sub000": "mzero.2d.acc"
+      }
+    },
+    {
+      "id": "typed",
+      "paths": [
+        "mls.rm",
+        "mls.cm",
+        "mss.rm",
+        "madd.ew"
+      ],
+      "datatypes": [
+        "I4 for low UDS and H1",
+        "I8 otherwise"
+      ],
+      "expected": [
+        "success"
+      ],
+      "assertions": [
+        "all packed/grouped elements",
+        "maximum pack factor 512",
+        "column-major transpose per square",
+        "memory sentinels"
+      ]
+    },
+    {
+      "id": "strided",
+      "paths": [
+        "mls.st",
+        "mss.st",
+        "mls.tst",
+        "mss.tst"
+      ],
+      "datatypes": [
+        "I4 for low UDS and N1 byte/nibble padding",
+        "I8 otherwise"
+      ],
+      "expected": [
+        "success"
+      ],
+      "assertions": [
+        "separate segment byte rounding",
+        "asymmetric row and column element patterns",
+        "independent transposed input and poisoned load destination",
+        "zero final byte padding",
+        "strided gap sentinels"
+      ]
+    },
+    {
+      "id": "spans",
+      "paths": [
+        "msettyp wide group",
+        "mmov.a.m packed span",
+        "mixed I8/I4 GEMM implicit span",
+        "mconv.ew widened destination expansion"
+      ],
+      "expected": [
+        "success",
+        "UN if pack > total ACC",
+        "Illegal for derived end or alignment"
+      ],
+      "assertions": [
+        "last complete M group",
+        "effective ACC limit",
+        "C: distinct packed ACC squares and both transfer directions",
+        "C: out-of-range packed transfers preserve destinations",
+        "C:m14 spans two registers, m15 faults",
+        "mixed result and atomic ACC preservation",
+        "C:convert m12 spans4 success, m14 faults without writes"
+      ]
+    },
+    {
+      "id": "gemm",
+      "paths": [
+        "mmulacc.2d",
+        "mmov.m.a"
+      ],
+      "datatypes": [
+        "I4/I32/I128 chosen for feasible groups and ACC pack"
+      ],
+      "expected": [
+        "success"
+      ],
+      "assertions": [
+        "independent N*pack result for every output",
+        "Int128 upper half",
+        "remaining packed output squares zero"
+      ]
+    }
+  ],
+  "python_negative": [
+    {
+      "id": "nlen-zero",
+      "options": {
+        "ame-nlen": 0
+      },
+      "diagnostic": "ame_nlen"
+    },
+    {
+      "id": "nlen-nonpower",
+      "options": {
+        "ame-nlen": 3
+      },
+      "diagnostic": "ame_nlen"
+    },
+    {
+      "id": "nlen-capacity",
+      "options": {
+        "ame-nlen": 8
+      },
+      "diagnostic": "storage capacity"
+    },
+    {
+      "id": "uds-zero",
+      "options": {
+        "ame-uds": 0
+      },
+      "diagnostic": "ame_uds"
+    },
+    {
+      "id": "uds-nonpower",
+      "options": {
+        "ame-uds": 3
+      },
+      "diagnostic": "ame_uds"
+    },
+    {
+      "id": "byte-alignment",
+      "options": {
+        "ame-nlen": 1,
+        "ame-uds": 1
+      },
+      "diagnostic": "integer number of bytes"
+    },
+    {
+      "id": "uds-capacity",
+      "options": {
+        "ame-uds": 9223372036854775808
+      },
+      "diagnostic": "storage capacity"
+    },
+    {
+      "id": "uds-capacity-boundary",
+      "options": {
+        "ame-nlen": 4,
+        "ame-uds": 256
+      },
+      "diagnostic": "storage capacity"
+    },
+    {
+      "id": "m-count",
+      "options": {
+        "ame-num-m-regs": 17
+      },
+      "diagnostic": "ame_num_m_regs"
+    },
+    {
+      "id": "acc-count",
+      "options": {
+        "ame-num-acc-regs": 3
+      },
+      "diagnostic": "ame_num_acc_regs"
+    },
+    {
+      "id": "nlen-overflow",
+      "options": {
+        "ame-nlen": 4294967296
+      },
+      "diagnostic": "ame_nlen"
+    },
+    {
+      "id": "uds-overflow",
+      "options": {
+        "ame-uds": 18446744073709551616
+      },
+      "diagnostic": "ame_uds"
+    }
+  ],
+  "cpp_negative": [
+    "nlen-zero",
+    "nlen-nonpower",
+    "nlen-capacity",
+    "uds-zero",
+    "uds-nonpower",
+    "uds-capacity",
+    "uds-capacity-boundary",
+    "byte-alignment",
+    "m-count",
+    "acc-count"
+  ],
+  "lifecycle": [
+    "clear",
+    "reset",
+    "copy",
+    "copy-mismatch:nlen/uds/m/acc",
+    "switch",
+    "switch-mismatch:nlen/uds/m/acc",
+    "checkpoint:D/S",
+    "restore-mismatch:nlen/uds/m/acc",
+    "missing-ISA-section",
+    "missing-layout-version",
+    "old-layout-version",
+    "missing-parameter:nlen/uds/m/acc",
+    "capability-CSR-conflict",
+    "missing-matrix-registers",
+    "truncated-matrix-registers",
+    "checkpoint-restore-new-standby-and-switch"
+  ]
+}
